@@ -1,5 +1,5 @@
 /* Service worker: оболочка приложения доступна офлайн; свежие файлы берём из сети, если она есть. */
-var CACHE = 'marshrut-v2';
+var CACHE = 'marshrut-v3';
 var SHELL = ['./', 'index.html', 'style.css', 'app.js', 'core.js', 'config.js', 'manifest.webmanifest',
   'lib/leaflet.js', 'lib/leaflet.css', 'lib/images/marker-icon.png', 'lib/images/layers.png',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png', 'icons/apple-touch-icon.png'];
