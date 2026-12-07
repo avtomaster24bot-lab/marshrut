@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f766e">
+<title>Маршрут по адресам — закинул список, маршрут готов</title>
+<meta name="description" content="Вставь город и список адресов (или сфотографируй список) — сервис сам расставит точки в самом коротком порядке и построит маршрут 1, 2, 3…">
+<link rel="stylesheet" href="lib/leaflet.css">
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%93%8D%3C/text%3E%3C/svg%3E">
+</head>
+<body>
+<header class="top">
+  <h1>📍 Маршрут по адресам</h1>
+  <p>Закинь адреса — получи самый короткий порядок обхода: 1, 2, 3…</p>
+</header>
+
+<main>
+  <section class="card" id="form">
+    <label class="lbl" for="city">Город</label>
+    <input id="city" type="text" inputmode="text" autocomplete="off" placeholder="Например: Алматы">
+
+    <label class="lbl" for="addrs">Адреса — каждый с новой строки</label>
+    <textarea id="addrs" rows="9" spellcheck="false" placeholder="мкр Самал-2, 58&#10;ул. Абая 150&#10;пр. Достык 240&#10;мкр Аксай-4, 10&#10;…"></textarea>
+    <div class="row small">
+      <span id="count" class="muted">0 адресов</span>
+      <span class="spacer"></span>
+      <button type="button" class="link" id="btnSample">Пример</button>
+      <button type="button" class="link" id="btnClear">Очистить</button>
+    </div>
+
+    <div class="photo">
+      <label class="btn secondary" for="photo">📷 Фото списка (распознать текст)</label>
+      <input id="photo" type="file" accept="image/*" multiple hidden>
+      <div id="ocrStatus" class="muted small" hidden></div>
+    </div>
+
+    <fieldset>
+      <legend>Откуда начать</legend>
+      <label class="opt"><input type="radio" name="start" value="first" checked> С первого адреса в списке</label>
+      <label class="opt"><input type="radio" name="start" value="me"> С моего местоположения</label>
+      <label class="opt"><input type="radio" name="start" value="any"> Не важно — выбрать самый короткий путь</label>
+    </fieldset>
+
+    <fieldset>
+      <legend>Как передвигаюсь</legend>
+      <div class="seg">
+        <label><input type="radio" name="mode" value="walk" checked><span>🚶 Пешком</span></label>
+        <label><input type="radio" name="mode" value="car"><span>🚚 На машине</span></label>
+      </div>
+    </fieldset>
+
+    <label class="opt"><input type="checkbox" id="roundtrip"> Вернуться в начало (кольцевой маршрут)</label>
+
+    <button id="go" class="btn primary big" type="button">Построить маршрут</button>
+    <button id="stop" class="btn danger" type="button" hidden>Остановить</button>
+    <div id="progress" class="progress" hidden>
+      <div class="bar"><i id="barFill"></i></div>
+      <div id="status" class="muted"></div>
+    </div>
+    <div id="error" class="alert err" hidden></div>
+  </section>
+
+  <section id="result" hidden>
+    <div class="card summary" id="summary"></div>
+    <div id="dirty" class="alert warn" hidden>
+      Ты сдвинул(а) точки на карте.
+      <button type="button" class="btn small primary" id="btnRebuild">Пересчитать маршрут</button>
+    </div>
+    <div id="pickHint" class="alert info" hidden></div>
+    <div id="map"></div>
+
+    <div class="card">
+      <div class="btns">
+        <button type="button" class="btn secondary" id="btnCopy">📋 Скопировать список</button>
+        <button type="button" class="btn secondary" id="btnReset">↺ Сбросить отметки</button>
+      </div>
+      <div class="muted small" style="margin:10px 0 4px">Открыть весь маршрут в приложении:</div>
+      <div id="openLinks" class="btns"></div>
+    </div>
+
+    <div class="card" id="notFound" hidden>
+      <h2>⚠️ Не нашлись</h2>
+      <p class="muted small">Поправь написание (улица, номер дома) и нажми «Повторить поиск», либо нажми «📍 На карте» и ткни точку на карте.</p>
+      <div id="nfList"></div>
+      <button type="button" class="btn primary" id="btnRetry">Повторить поиск</button>
+    </div>
+
+    <div class="card">
+      <h2>Порядок обхода</h2>
+      <ol id="list" class="route"></ol>
+    </div>
+    <div id="notes" class="muted small"></div>
+  </section>
+</main>
+
+<footer>
+  Карты и адреса: © участники <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>.
+  Поиск адресов: Nominatim / Photon. Маршруты: OSRM. Распознавание фото: Tesseract.js.
+  <a href="https://github.com/avtomaster24bot-lab/marshrut" target="_blank" rel="noopener">Исходный код</a>
+</footer>
+
+<script src="lib/leaflet.js"></script>
+<script src="core.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
