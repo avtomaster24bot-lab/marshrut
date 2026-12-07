@@ -104,6 +104,8 @@
     s = s.replace(rx('пос\\.?|п\\.|поселок'), 'поселок');
     s = s.replace(rx('кв-л|квартал'), 'квартал');
     s = s.replace(/№/g, ' ');
+    // «4 микрорайон 10», «5-й микрорайон, 3» → «микрорайон 4 10»
+    s = s.replace(/(^|[\s,])(\d{1,3})(?:-?(?:й|ый|ой|ий))?\s+микрорайон(?![а-я])/g, '$1микрорайон $2');
     s = s.replace(/(?<![а-яеa-z0-9])(?:дом|д)\.?\s*(?=\d)/gi, ' '); // «д.», «дом»
     s = s.replace(/[;]+/g, ',').replace(/\s*,\s*/g, ', ').replace(/\s+/g, ' ').replace(/^[\s,]+|[\s,]+$/g, '');
 
@@ -148,7 +150,14 @@
         a.type ? [] : ['улица', 'проспект'];
       types.forEach(function (t) { alts.push(t + ' ' + a.streetNoType + (a.house ? ' ' + a.house : '') + ', ' + city); });
     }
-    return { a: a, variants: v, alts: alts, streetOnly: a.street + ', ' + city };
+    // варианты для Яндекса (город — первым, он хорошо разбирает «Алматы, микрорайон Самал-2, 58»)
+    var ya = [];
+    var addY = function (q) { q = q.replace(/\s+/g, ' ').trim(); if (q && ya.indexOf(q) < 0) ya.push(q); };
+    addY(city + ', ' + a.street + (a.house ? ', ' + a.house : ''));
+    if (/[а-я]-\d/.test(a.street)) addY(city + ', ' + a.street.replace(/([а-я])-(\d)/g, '$1 $2') + (a.house ? ', ' + a.house : ''));
+    if (a.isMicro && /[а-я]/.test(a.streetNoType)) addY(city + ', ' + a.streetNoType + (a.house ? ' ' + a.house : '') );
+    addY(city + ', ' + raw);
+    return { a: a, variants: v, alts: alts, ya: ya, streetOnly: a.street + ', ' + city };
   };
 
   function stems(str) {
@@ -172,6 +181,34 @@
     return m ? m[1] : '';
   }
 
+  /* ---------- Яндекс Геокодер (HTTP) ---------- */
+  // Разбор ответа HTTP-геокодера в единый формат. box нужен, чтобы угадать порядок «долгота широта».
+  Core.parseYandexHttp = function (j, box) {
+    var out = [];
+    var fm = (((j || {}).response || {}).GeoObjectCollection || {}).featureMember || [];
+    fm.forEach(function (m) {
+      var g = m.GeoObject || {}, md = (g.metaDataProperty || {}).GeocoderMetaData || {};
+      var pos = String((g.Point || {}).pos || '').split(/\s+/).map(Number);
+      if (pos.length < 2 || isNaN(pos[0]) || isNaN(pos[1])) return;
+      var lon = pos[0], lat = pos[1];
+      if (box && !(lat >= box.minLat && lat <= box.maxLat && lon >= box.minLon && lon <= box.maxLon) &&
+        (pos[1] >= box.minLon && pos[1] <= box.maxLon && pos[0] >= box.minLat && pos[0] <= box.maxLat)) { lon = pos[1]; lat = pos[0]; }
+      var env = (g.boundedBy || {}).Envelope, bb = null;
+      if (env && env.lowerCorner && env.upperCorner) {
+        var lo = env.lowerCorner.split(' ').map(Number), up = env.upperCorner.split(' ').map(Number);
+        bb = { minLon: Math.min(lo[0], up[0]), maxLon: Math.max(lo[0], up[0]), minLat: Math.min(lo[1], up[1]), maxLat: Math.max(lo[1], up[1]) };
+      }
+      out.push({ lat: lat, lon: lon, precision: md.precision || '', kind: md.kind || '', text: md.text || (md.Address || {}).formatted || g.name || '', name: g.name || '', bounds: bb });
+    });
+    return out;
+  };
+  Core.yandexSearchHttp = async function (key, q, box) {
+    var url = 'https://geocode-maps.yandex.ru/v1/?apikey=' + encodeURIComponent(key) + '&format=json&lang=ru_RU&results=5&geocode=' + encodeURIComponent(q);
+    if (box) url += '&bbox=' + box.minLon + ',' + box.minLat + '~' + box.maxLon + ',' + box.maxLat + '&rspn=1';
+    var j = await fetchJson(url, { timeout: 15000 }, 1);
+    return Core.parseYandexHttp(j, box);
+  };
+
   /* ---------- геокодер ---------- */
   function memoryStorage() {
     var d = {};
@@ -183,12 +220,17 @@
     opts = opts || {};
     var storage = opts.storage || memoryStorage();
     var headers = opts.headers || {};
-    var CACHE_KEY = 'marshrut:geo:v2';
+    var yandexKey = opts.yandexKey || '';
+    var yandexSearch = opts.yandexSearch || (yandexKey ? function (q, box) { return Core.yandexSearchHttp(yandexKey, q, box); } : null);
+    var yandexOn = !!yandexSearch;
+    var CACHE_KEY = yandexOn ? 'marshrut:geo:v3y' : 'marshrut:geo:v2';
     var cache = {};
     try { cache = JSON.parse(storage.getItem(CACHE_KEY) || '{}') || {}; } catch (e) { cache = {}; }
     var lastNom = 0, lastPhoton = 0;
     var self = {};
-    self.stats = { nominatim: 0, photon: 0, cached: 0 };
+    self.stats = { nominatim: 0, photon: 0, cached: 0, yandex: 0 };
+    self.yandexError = '';
+    self.isYandex = function () { return yandexOn; };
 
     function persist() {
       try { storage.setItem(CACHE_KEY, JSON.stringify(cache)); }
@@ -223,10 +265,37 @@
       return !box || (lat >= box.minLat && lat <= box.maxLat && lon >= box.minLon && lon <= box.maxLon);
     }
 
+    var lastYa = 0, yaOk = 0, yaFail = 0, curCity = '';
+    async function yaReq(q, box) {
+      var wait = 120 - (Date.now() - lastYa);
+      if (wait > 0) await sleep(wait);
+      lastYa = Date.now();
+      self.stats.yandex++;
+      try { var rr = await yandexSearch(q, box); yaOk++; yaFail = 0; return rr; }
+      catch (e) {
+        var m = String((e && e.message) || e);
+        yaFail++;
+        if (/40[13]|key|ключ/i.test(m)) { yandexOn = false; self.yandexError = 'Яндекс не принял ключ (' + m + ') — использую OpenStreetMap.'; }
+        else if (yaFail >= 3 && yaOk === 0) { yandexOn = false; self.yandexError = 'Яндекс Геокодер не отвечает (' + m + ') — использую OpenStreetMap.'; }
+        throw e;
+      }
+    }
+
     // город → центр и рамка
     self.geocodeCity = async function (city) {
       var ck = 'city|' + city.toLowerCase().trim();
       if (cache[ck]) return cache[ck];
+      if (yandexOn) {
+        try {
+          var yr = (await yaReq(city, null)).filter(function (r) { return /locality|province|area|district/.test(r.kind); })[0];
+          if (yr) {
+            var b = yr.bounds || { minLat: yr.lat - 0.15, maxLat: yr.lat + 0.15, minLon: yr.lon - 0.2, maxLon: yr.lon + 0.2 };
+            var padY = 0.04;
+            var infoY = { name: yr.text, lat: yr.lat, lon: yr.lon, box: { minLat: b.minLat - padY, maxLat: b.maxLat + padY, minLon: b.minLon - padY, maxLon: b.maxLon + padY } };
+            cache[ck] = infoY; persist(); return infoY;
+          }
+        } catch (e) { /* пойдём в Nominatim */ }
+      }
       var res = [];
       try {
         res = await nomReq('/search?format=jsonv2&limit=5&accept-language=ru&q=' + encodeURIComponent(city));
@@ -305,6 +374,10 @@
         var fields = [p.street, p.name];
         if (a.isMicro) fields = fields.concat([p.district, p.locality, p.name]);
         var good = nameOk(a, fields);
+        // Photon часто возвращает одноимённые улицы в соседних посёлках — проверяем, что это нужный город
+        var cityBlob = [p.city, p.county, p.state, p.district, p.locality].filter(Boolean).join(' ').toLowerCase().replace(/ё/g, 'е');
+        var cst = stems(curCity);
+        if (cityBlob && cst.length && !cst.every(function (st) { return cityBlob.indexOf(st) >= 0; })) good = false;
         var nm = [p.street || p.name, hn, p.district || p.city].filter(Boolean).join(', ');
         var cand = { lat: c[1], lon: c[0], name: nm, exact: exact || !house, src: 'photon' };
         if (!good) { if (!weak) weak = Object.assign({}, cand, { exact: false }); return; }
@@ -318,6 +391,7 @@
     self.geocode = async function (raw, city, cityInfo, force) {
       var key = self.keyFor(city, raw);
       if (!force && cache[key]) { self.stats.cached++; return Object.assign({ key: key }, cache[key]); }
+      curCity = city;
       var qv = Core.queryVariants(raw, city);
       var a = qv.a;
       var approx = null, found = null, weak = null;
@@ -331,10 +405,36 @@
         } catch (e) { /* сеть/лимит — пробуем дальше */ }
         return false;
       };
-      var i;
-      for (i = 0; i < Math.min(3, qv.variants.length) && !found; i++) await tryRun(nominatim, qv.variants[i]);
-      for (i = 0; i < qv.alts.length && !found; i++) await tryRun(nominatim, qv.alts[i]);
-      for (i = 0; i < Math.min(2, qv.variants.length) && !found; i++) await tryRun(photon, qv.variants[i]);
+      var i, usedYa = false;
+      // 1) Яндекс — основной источник
+      if (yandexOn) {
+        usedYa = true;
+        for (i = 0; i < qv.ya.length && i < 3 && !found && yandexOn; i++) {
+          try {
+            var yr = await yaReq(qv.ya[i], cityInfo.box);
+            var bestY = null, bestS = -1;
+            yr.forEach(function (r) {
+              if (!inBox(r.lat, r.lon, cityInfo.box)) return;
+              if (!nameOk(a, [r.text])) return;
+              var coarse = /^(country|province|area|locality|hydro|vegetation)$/.test(r.kind) && (a.house || a.type);
+              var houseLevel = r.kind === 'house' && (r.precision === 'exact' || r.precision === 'number');
+              var exact = a.house ? houseLevel : !coarse;
+              var sc = (exact ? 10 : 0) + (r.kind === 'house' ? 3 : 0) + (r.precision === 'near' ? 2 : r.precision === 'range' ? 1 : 0) + (r.kind === 'street' ? 1 : 0);
+              if (sc > bestS) {
+                bestS = sc;
+                var pr = r.precision === 'near' ? ' (ближайший дом)' : r.precision === 'range' ? ' (примерно)' : r.precision === 'street' || r.precision === 'other' ? ' (только улица/район)' : '';
+                bestY = { lat: r.lat, lon: r.lon, name: r.text + pr, exact: exact, src: 'yandex' };
+              }
+            });
+            if (bestY) { if (bestY.exact) found = bestY; else if (!approx) approx = bestY; }
+          } catch (e) { /* ошибка сети/ключа — идём дальше */ }
+        }
+      }
+      // 2) OpenStreetMap — запасной источник (или дополнение, если Яндекс не нашёл дом точно)
+      var nomN = usedYa ? 2 : 3, phN = usedYa ? 1 : 2;
+      for (i = 0; i < Math.min(nomN, qv.variants.length) && !found; i++) await tryRun(nominatim, qv.variants[i]);
+      for (i = 0; i < (usedYa ? 1 : qv.alts.length) && i < qv.alts.length && !found; i++) await tryRun(nominatim, qv.alts[i]);
+      for (i = 0; i < Math.min(phN, qv.variants.length) && !found; i++) await tryRun(photon, qv.variants[i]);
       if (!found && !approx && a.house) await tryRun(nominatim, qv.streetOnly);
       if (!found && !approx && weak) { approx = weak; approx.name = '⚠ в OSM улица названа иначе: ' + approx.name; }
       var out = found || approx;

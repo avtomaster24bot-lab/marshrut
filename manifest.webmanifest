@@ -1,0 +1,20 @@
+{
+  "name": "Маршрут по адресам",
+  "short_name": "Маршрут",
+  "description": "Закинул адреса или фото списка — получил кратчайший маршрут 1, 2, 3…",
+  "lang": "ru",
+  "dir": "ltr",
+  "id": "/marshrut/",
+  "start_url": "./index.html?source=pwa",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "theme_color": "#0f766e",
+  "background_color": "#f1f5f4",
+  "categories": ["navigation", "travel", "utilities"],
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

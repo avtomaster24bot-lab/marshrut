@@ -8,9 +8,11 @@
 
   var S = {
     cityInfo: null, entries: [], failed: [], pts: [], route: null, seq: [], mode: 'walk', roundtrip: false,
-    map: null, markers: [], line: null, layer: null, cancel: false, pickKey: null, me: null, busy: false, doneSig: '', done: {}
+    view: null, cancel: false, pickKey: null, me: null, busy: false, doneSig: '', done: {}
   };
+  var CFG = window.MARSHRUT_CONFIG || {};
   var geocoder = C.createGeocoder({ storage: store });
+  var Y = { key: '', ready: false, tried: false };
 
   var SAMPLE = 'мкр Самал-2, 58\nул. Абая 150\nпр. Аль-Фараби 77/7\nул. Толе би 59\nмкр Орбита-1, 24\nпр. Достык 240\nул. Жандосова 55\nмкр Аксай-4, 10\nул. Сатпаева 90\nпр. Райымбека 212';
 
@@ -53,6 +55,53 @@
     if (!b) $('progress').hidden = true;
   }
 
+
+  /* ---------- Яндекс: загрузка API и геокодер ---------- */
+  var geoMode = 'osm';
+  function loadYandex(key) {
+    return new Promise(function (resolve) {
+      if (window.ymaps && window.ymaps.ready) { window.ymaps.ready(function () { resolve(true); }); return; }
+      var done = false, to = setTimeout(function () { if (!done) { done = true; resolve(false); } }, 15000);
+      var sc = document.createElement('script');
+      sc.src = 'https://api-maps.yandex.ru/2.1/?apikey=' + encodeURIComponent(key) + '&lang=ru_RU';
+      sc.onload = function () {
+        if (!window.ymaps || !window.ymaps.ready) { if (!done) { done = true; clearTimeout(to); resolve(false); } return; }
+        window.ymaps.ready(function () { if (!done) { done = true; clearTimeout(to); resolve(true); } });
+      };
+      sc.onerror = function () { if (!done) { done = true; clearTimeout(to); resolve(false); } };
+      document.head.appendChild(sc);
+    });
+  }
+  function ymSearch(q, box) {
+    var o = { results: 5 };
+    if (box) { o.boundedBy = [[box.minLat, box.minLon], [box.maxLat, box.maxLon]]; o.strictBounds = true; }
+    return Promise.resolve(window.ymaps.geocode(q, o)).then(function (res) {
+      var out = [];
+      res.geoObjects.each(function (obj) {
+        var c = obj.geometry.getCoordinates(), g = obj.properties.get('metaDataProperty.GeocoderMetaData') || {}, bb = obj.properties.get('boundedBy');
+        out.push({ lat: c[0], lon: c[1], precision: g.precision || '', kind: g.kind || '', text: g.text || obj.getAddressLine(), name: obj.properties.get('name') || '',
+          bounds: bb ? { minLat: bb[0][0], minLon: bb[0][1], maxLat: bb[1][0], maxLon: bb[1][1] } : null });
+      });
+      return out;
+    });
+  }
+  async function initEngine() {
+    Y.key = (store.getItem('marshrut:yakey') || CFG.yandexApiKey || '').trim();
+    if (Y.key && !Y.tried) { Y.tried = true; Y.ready = await loadYandex(Y.key); }
+    var mode = Y.ready ? 'yandex' : 'osm';
+    if (mode !== geoMode) {
+      geoMode = mode;
+      geocoder = Y.ready ? C.createGeocoder({ storage: store, yandexKey: Y.key, yandexSearch: ymSearch }) : C.createGeocoder({ storage: store });
+    }
+    updateEngineStatus();
+  }
+  function updateEngineStatus() {
+    var el = $('engineStatus'); if (!el) return;
+    if (Y.ready) el.textContent = '✔ Яндекс подключён: адреса ищутся Яндекс Геокодером, карта — Яндекс.';
+    else if (Y.key) el.textContent = '⚠ Ключ задан, но Яндекс не загрузился (проверь ключ и ограничения по адресу сайта). Пока используется OpenStreetMap.';
+    else el.textContent = 'Ключ не задан — адреса ищутся по OpenStreetMap (точность хуже, особенно в микрорайонах).';
+  }
+
   function getLocation() {
     return new Promise(function (res, rej) {
       if (!navigator.geolocation) return rej(new Error('Геолокация недоступна в этом браузере.'));
@@ -78,6 +127,8 @@
     S.cancel = false; S.pickKey = null; $('pickHint').hidden = true;
     setBusy(true);
     try {
+      setStatus('Подключаю карты…', 0.01);
+      await initEngine();
       setStatus('Ищу город «' + city + '»…', 0.02);
       var ci = await geocoder.geocodeCity(city);
       if (!ci) throw new Error('Город «' + city + '» не найден. Проверь написание.');
@@ -119,7 +170,7 @@
       var rEl = $('result'); rEl.hidden = false;
       $('dirty').hidden = true;
       render();
-      setTimeout(function () { rEl.scrollIntoView({ behavior: 'smooth', block: 'start' }); if (S.map) S.map.invalidateSize(); }, 50);
+      setTimeout(function () { rEl.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 50);
     } catch (err) {
       setBusy(false);
       showError(err && err.message ? err.message : String(err));
@@ -151,43 +202,92 @@
     renderLinks();
     renderFailed();
     var notes = r.notes.slice();
+    if (geocoder.yandexError) { notes.push(geocoder.yandexError); $('engineStatus').textContent = '⚠ ' + geocoder.yandexError; }
     var approxPts = S.seq.filter(function (p) { return !p.exact; }).length;
     if (approxPts) notes.push('Точек с приблизительным положением (найдена улица, а не дом): ' + approxPts + ' — они отмечены в списке, проверь и при необходимости перетащи маркер.');
     if (S.seq.some(function (p) { return p.src === 'manual'; })) notes.push('Часть точек поставлена вручную.');
     $('notes').innerHTML = notes.map(function (t) { return '<p>' + esc(t) + '</p>'; }).join('');
   }
 
-  function icon(num, p, idx) {
-    var cls = 'pin' + (idx === 0 && S.startFixed ? ' start' : '') + (S.done[p.key] ? ' done' : '') + (num > 99 ? ' wide' : '');
-    return L.divIcon({ className: '', html: '<div class="' + cls + '">' + num + '</div>', iconSize: [num > 99 ? 36 : 30, 30], iconAnchor: [num > 99 ? 18 : 15, 15], popupAnchor: [0, -14] });
+  /* ---------- карта: Яндекс (если есть ключ) или Leaflet (запасная) ---------- */
+  function pinState(idx, p) { return { start: idx === 0 && S.startFixed, done: !!S.done[p.key] }; }
+
+  function LeafletView() {
+    var map = L.map('map', { zoomControl: true, tap: true });
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(map);
+    var layer = L.layerGroup().addTo(map), markers = [], H = null;
+    function icon(num, st) {
+      var cls = 'pin' + (st.start ? ' start' : '') + (st.done ? ' done' : '') + (num > 99 ? ' wide' : '');
+      return L.divIcon({ className: '', html: '<div class="' + cls + '">' + num + '</div>', iconSize: [num > 99 ? 36 : 30, 30], iconAnchor: [num > 99 ? 18 : 15, 15], popupAnchor: [0, -14] });
+    }
+    map.on('click', function (ev) { if (H) H.onClick(ev.latlng.lat, ev.latlng.lng); });
+    return {
+      engine: 'leaflet',
+      draw: function (seq, coords, dashed, handlers) {
+        H = handlers; layer.clearLayers(); markers = [];
+        L.polyline(coords, { color: '#0f766e', weight: 5, opacity: .8, dashArray: dashed ? '8 8' : null }).addTo(layer);
+        seq.forEach(function (p, idx) {
+          var m = L.marker([p.lat, p.lon], { icon: icon(idx + 1, pinState(idx, p)), draggable: true, title: p.raw }).addTo(layer);
+          m.bindPopup('<b>' + (idx + 1) + '.</b> ' + esc(p.raw) + (p.exact ? '' : '<br><i>положение приблизительное — перетащи маркер</i>'));
+          m.on('dragend', function () { var ll = m.getLatLng(); H.onDrag(idx, ll.lat, ll.lng); });
+          markers.push(m);
+        });
+        map.invalidateSize();
+        map.fitBounds(L.latLngBounds(coords.concat(seq.map(function (p) { return [p.lat, p.lon]; }))), { padding: [24, 24] });
+      },
+      refresh: function (seq) { markers.forEach(function (m, i) { m.setIcon(icon(i + 1, pinState(i, seq[i]))); }); },
+      focus: function (i) { var m = markers[i]; if (!m) return; map.setView(m.getLatLng(), Math.max(map.getZoom(), 16)); m.openPopup(); },
+      destroy: function () { map.remove(); }
+    };
+  }
+
+  function YandexView() {
+    var map = new ymaps.Map('map', { center: [S.cityInfo.lat, S.cityInfo.lon], zoom: 11, controls: ['zoomControl', 'geolocationControl', 'typeSelector'] }, { suppressMapOpenBlock: true });
+    var pms = [], H = null;
+    function opts(idx, p) {
+      var st = pinState(idx, p);
+      return { preset: 'islands#circleIcon', iconColor: st.done ? '#94a3b8' : st.start ? '#16a34a' : '#0f766e', draggable: true };
+    }
+    map.events.add('click', function (e) { var c = e.get('coords'); if (H) H.onClick(c[0], c[1]); });
+    return {
+      engine: 'yandex',
+      draw: function (seq, coords, dashed, handlers) {
+        H = handlers; map.geoObjects.removeAll(); pms = [];
+        map.geoObjects.add(new ymaps.Polyline(coords, {}, { strokeColor: '#0f766e', strokeWidth: 5, strokeOpacity: 0.8, strokeStyle: dashed ? 'shortdash' : 'solid' }));
+        seq.forEach(function (p, idx) {
+          var pm = new ymaps.Placemark([p.lat, p.lon], {
+            iconContent: String(idx + 1), hintContent: p.raw,
+            balloonContentBody: '<b>' + (idx + 1) + '.</b> ' + esc(p.raw) + (p.exact ? '' : '<br><i>положение приблизительное — перетащи маркер</i>')
+          }, opts(idx, p));
+          pm.events.add('dragend', function () { var c = pm.geometry.getCoordinates(); H.onDrag(idx, c[0], c[1]); });
+          map.geoObjects.add(pm); pms.push(pm);
+        });
+        map.container.fitToViewport();
+        var la = coords.map(function (c) { return c[0]; }).concat(seq.map(function (p) { return p.lat; }));
+        var lo = coords.map(function (c) { return c[1]; }).concat(seq.map(function (p) { return p.lon; }));
+        try { map.setBounds([[Math.min.apply(null, la), Math.min.apply(null, lo)], [Math.max.apply(null, la), Math.max.apply(null, lo)]], { checkZoomRange: true, zoomMargin: 36 }); } catch (e) {}
+      },
+      refresh: function (seq) { pms.forEach(function (pm, i) { pm.options.set(opts(i, seq[i])); }); },
+      focus: function (i) { var pm = pms[i]; if (!pm) return; map.setCenter(pm.geometry.getCoordinates(), 16); pm.balloon.open(); },
+      destroy: function () { map.destroy(); }
+    };
   }
 
   function renderMap() {
-    if (!S.map) {
-      S.map = L.map('map', { zoomControl: true, tap: true });
-      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(S.map);
-      S.layer = L.layerGroup().addTo(S.map);
-      S.map.on('click', onMapClick);
-    }
-    S.layer.clearLayers();
-    S.markers = [];
-    var latlngs = S.route.coords && S.route.coords.length ? S.route.coords : S.seq.map(function (p) { return [p.lat, p.lon]; });
-    S.line = L.polyline(latlngs, { color: '#0f766e', weight: 5, opacity: .8, dashArray: S.route.approx ? '8 8' : null }).addTo(S.layer);
-    S.seq.forEach(function (p, idx) {
-      var m = L.marker([p.lat, p.lon], { icon: icon(idx + 1, p, idx), draggable: true, title: p.raw, riseOnHover: true }).addTo(S.layer);
-      m.bindPopup('<b>' + (idx + 1) + '.</b> ' + esc(p.raw) + (p.exact ? '' : '<br><i>положение приблизительное — перетащи маркер</i>'));
-      m.on('dragend', function () {
-        var ll = m.getLatLng();
-        p.lat = ll.lat; p.lon = ll.lng; p.exact = true; p.src = 'manual';
-        if (p.isMe) S.me = { lat: ll.lat, lon: ll.lng };
-        else geocoder.setCached(p.key, { lat: ll.lat, lon: ll.lng, name: 'Указано вручную', exact: true, src: 'manual' });
+    var want = Y.ready ? 'yandex' : 'leaflet';
+    if (S.view && S.view.engine !== want) { S.view.destroy(); S.view = null; }
+    if (!S.view) S.view = want === 'yandex' ? YandexView() : LeafletView();
+    var coords = S.route.coords && S.route.coords.length ? S.route.coords : S.seq.map(function (p) { return [p.lat, p.lon]; });
+    S.view.draw(S.seq, coords, S.route.approx, {
+      onDrag: function (idx, lat, lon) {
+        var p = S.seq[idx];
+        p.lat = lat; p.lon = lon; p.exact = true; p.src = 'manual';
+        if (p.isMe) S.me = { lat: lat, lon: lon };
+        else geocoder.setCached(p.key, { lat: lat, lon: lon, name: 'Указано вручную', exact: true, src: 'manual' });
         $('dirty').hidden = false;
-      });
-      S.markers.push(m);
+      },
+      onClick: onMapClick
     });
-    var b = L.latLngBounds(latlngs.concat(S.seq.map(function (p) { return [p.lat, p.lon]; })));
-    S.map.invalidateSize();
-    S.map.fitBounds(b, { padding: [24, 24] });
   }
 
   function renderList() {
@@ -243,9 +343,9 @@
     }).join('');
   }
 
-  function onMapClick(ev) {
+  function onMapClick(lat, lon) {
     if (!S.pickKey) return;
-    geocoder.setCached(S.pickKey, { lat: ev.latlng.lat, lon: ev.latlng.lng, name: 'Указано вручную', exact: true, src: 'manual' });
+    geocoder.setCached(S.pickKey, { lat: lat, lon: lon, name: 'Указано вручную', exact: true, src: 'manual' });
     S.pickKey = null; $('pickHint').hidden = true;
     build({ reuseMe: true });
   }
@@ -280,21 +380,21 @@
   });
   $('btnReset').addEventListener('click', function () { S.done = {}; saveDone(); renderList(); refreshIcons(); });
 
-  function refreshIcons() { S.markers.forEach(function (m, i) { m.setIcon(icon(i + 1, S.seq[i], i)); }); }
+  function refreshIcons() { if (S.view) S.view.refresh(S.seq); }
 
   $('list').addEventListener('change', function (ev) {
     if (!ev.target.classList.contains('chk')) return;
     var li = ev.target.closest('li'), i = +li.dataset.i, p = S.seq[i];
     if (ev.target.checked) S.done[p.key] = true; else delete S.done[p.key];
     li.classList.toggle('done', ev.target.checked);
-    saveDone(); S.markers[i].setIcon(icon(i + 1, p, i));
+    saveDone(); refreshIcons();
   });
   $('list').addEventListener('click', function (ev) {
     if (!ev.target.classList.contains('a')) return;
-    var i = +ev.target.closest('li').dataset.i, m = S.markers[i];
-    if (!m) return;
+    var i = +ev.target.closest('li').dataset.i;
+    if (!S.view) return;
     $('map').scrollIntoView({ behavior: 'smooth', block: 'center' });
-    S.map.setView(m.getLatLng(), Math.max(S.map.getZoom(), 16)); m.openPopup();
+    S.view.focus(i);
   });
 
   $('nfList').addEventListener('click', function (ev) {
@@ -389,6 +489,46 @@
     }
   });
 
+
+  /* ---------- настройки ---------- */
+  $('yakey').value = store.getItem('marshrut:yakey') || '';
+  $('btnSaveKey').addEventListener('click', function () {
+    store.setItem('marshrut:yakey', $('yakey').value.trim());
+    $('engineStatus').textContent = 'Сохранено, перезагружаю…';
+    setTimeout(function () { location.reload(); }, 300);
+  });
+  if (CFG.yandexApiKey || store.getItem('marshrut:yakey')) {
+    // подгружаем Яндекс заранее, чтобы статус был виден
+    initEngine();
+  } else updateEngineStatus();
+
+  /* ---------- установка на телефон (PWA) ---------- */
+  var deferredPrompt = null;
+  var standalone = (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true;
+  function hideInstall() { $('installCard').hidden = true; }
+  if (standalone) hideInstall();
+  window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); deferredPrompt = e; });
+  window.addEventListener('appinstalled', function () { deferredPrompt = null; hideInstall(); });
+  $('btnInstall').addEventListener('click', async function () {
+    var help = $('installHelp');
+    if (deferredPrompt) {
+      deferredPrompt.prompt();
+      var choice = await deferredPrompt.userChoice.catch(function () { return {}; });
+      deferredPrompt = null;
+      if (choice.outcome === 'accepted') { hideInstall(); return; }
+    }
+    var ua = navigator.userAgent || '';
+    var ios = /iPhone|iPad|iPod/i.test(ua);
+    help.hidden = false;
+    help.innerHTML = ios
+      ? '<b>На iPhone:</b> нажми «Поделиться» (квадрат со стрелкой внизу Safari) → «На экран “Домой”» → «Добавить».'
+      : '<b>На Android (Chrome):</b> нажми меню <b>⋮</b> справа вверху → <b>«Установить приложение»</b> (или «Добавить на главный экран») → «Установить». ' +
+        'Если такого пункта нет — открой эту страницу в Chrome. Если приложение уже установлено, ищи значок «Маршрут» на экране телефона.';
+  });
+  if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
+    window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js').catch(function () {}); });
+  }
+
   loadSettings();
-  window.__marshrut = { S: S, geocoder: geocoder, build: build, ocrLines: ocrLines };
+  window.__marshrut = { S: S, get geocoder() { return geocoder; }, build: build, ocrLines: ocrLines };
 })();
