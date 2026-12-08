@@ -28,6 +28,17 @@
     <div id="installHelp" class="alert info" hidden></div>
   </section>
 
+  <nav class="nav2">
+    <button type="button" class="btn secondary" id="btnLib">📂 Мои маршруты<span id="libCount"></span></button>
+    <button type="button" class="btn secondary" id="btnNew">➕ Новый</button>
+  </nav>
+
+  <section class="card" id="library" hidden>
+    <div class="row"><h2 style="margin:0">📂 Мои маршруты</h2><span class="spacer"></span><button type="button" class="link" id="btnLibClose">Закрыть</button></div>
+    <p class="muted small">Каждый маршрут сохраняется сам при любой правке — точки, твои перетаскивания, отметки «готово» и линия по улицам. Нажми «Открыть».</p>
+    <div id="libList"></div>
+  </section>
+
   <section class="card" id="form">
     <label class="lbl" for="city">Город</label>
     <input id="city" type="text" inputmode="text" autocomplete="off" placeholder="Например: Алматы">
@@ -74,13 +85,33 @@
   </section>
 
   <section id="result" hidden>
+    <div class="card routebar">
+      <div class="row"><h2 id="routeTitle" style="margin:0;flex:1;min-width:0;word-break:break-word"></h2><span id="saveInd" class="ind"></span></div>
+      <div class="btns" style="margin-top:8px">
+        <button type="button" class="btn secondary" id="btnSave">💾 Сохранить с названием</button>
+      </div>
+    </div>
     <div class="card summary" id="summary"></div>
+    <div id="routeBusy" class="alert info" hidden></div>
+    <div id="undoBar" class="alert info" hidden><span id="undoTxt"></span> <button type="button" class="btn small secondary" id="undoBtn">↶ Вернуть</button></div>
     <div id="dirty" class="alert warn" hidden>
-      Ты сдвинул(а) точки на карте.
-      <button type="button" class="btn small primary" id="btnRebuild">Пересчитать маршрут</button>
+      Маршрут изменён вручную. Линия по улицам обновляется сама. Порядок точек оставить как есть или подобрать самый короткий?
+      <div class="btns" style="margin-top:8px">
+        <button type="button" class="btn small primary" id="btnOptimize">Пересчитать оптимальный порядок</button>
+        <button type="button" class="btn small secondary" id="btnKeep">Оставить мой порядок</button>
+      </div>
     </div>
     <div id="pickHint" class="alert info" hidden></div>
     <div id="map"></div>
+
+    <div class="card" id="editCard">
+      <h2>✏️ Править маршрут</h2>
+      <div class="nf"><input id="addInput" type="text" placeholder="Добавить адрес: ул. Абая 150" autocomplete="off"><button type="button" class="btn secondary" id="btnAdd">➕ Добавить</button></div>
+      <button type="button" class="btn secondary" id="btnAddMap" style="width:100%">📍 Добавить точку на карте</button>
+      <div id="addMsg" class="muted small" style="margin-top:8px" hidden></div>
+      <p class="muted small" style="margin-bottom:0">Маркеры можно перетаскивать. Удалить точку — «✕» в списке или в окошке маркера, порядок — «▲▼». Всё сохраняется автоматически.</p>
+      <button type="button" class="btn small secondary" id="btnReroute" hidden style="margin-top:8px">↻ Перерисовать линию по улицам</button>
+    </div>
 
     <div class="card">
       <div class="btns">

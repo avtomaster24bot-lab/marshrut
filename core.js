@@ -621,6 +621,51 @@
   /* ---------- построение маршрута ---------- */
   var SPEED = { car: 25 / 3.6, walk: 4.8 / 3.6 }; // м/с (запасная оценка)
 
+  /* Линия по улицам для готовой последовательности точек (OSRM route, куски по 90 точек).
+     Возвращает {coords:[[lat,lon]...], legs:[{dist,dur}], total, totalDur, straight}. */
+  Core.routeGeometry = async function (seq, mode, roundtrip) {
+    mode = mode === 'car' ? 'car' : 'walk';
+    var pts = seq.slice();
+    if (roundtrip && pts.length > 1) pts.push(seq[0]);
+    var coords = [], legs = [], straight = false;
+    if (pts.length < 2) return { coords: pts.length ? [[pts[0].lat, pts[0].lon]] : [], legs: [], total: 0, totalDur: 0, straight: false };
+    var CH = 90;
+    for (var s0 = 0; s0 < pts.length - 1; s0 += CH - 1) {
+      var chunk = pts.slice(s0, s0 + CH);
+      if (chunk.length < 2) break;
+      try {
+        var r = await Core.osrmRoute(chunk, mode);
+        coords = coords.concat(r.coords); legs = legs.concat(r.legs);
+      } catch (e) {
+        straight = true;
+        for (var k = 0; k < chunk.length - 1; k++) {
+          var dd = Core.haversine(chunk[k], chunk[k + 1]) * 1.3;
+          legs.push({ dist: dd, dur: dd / SPEED[mode] });
+          coords.push([chunk[k].lat, chunk[k].lon]);
+        }
+        coords.push([chunk[chunk.length - 1].lat, chunk[chunk.length - 1].lon]);
+      }
+    }
+    var total = legs.reduce(function (a, l) { return a + l.dist; }, 0);
+    var totalDur = legs.reduce(function (a, l) { return a + l.dur; }, 0);
+    return { coords: coords, legs: legs, total: total, totalDur: totalDur, straight: straight };
+  };
+
+  /* Куда вставить новую точку, чтобы маршрут вырос меньше всего (первая точка остаётся первой, если keepFirst). */
+  Core.cheapestInsertIndex = function (seq, p, roundtrip, keepFirst) {
+    var n = seq.length;
+    if (n === 0) return 0;
+    if (n === 1) return 1;
+    var best = n, bestCost = Core.haversine(seq[n - 1], p);   // в конец
+    if (roundtrip) bestCost = Core.haversine(seq[n - 1], p) + Core.haversine(p, seq[0]) - Core.haversine(seq[n - 1], seq[0]);
+    for (var i = keepFirst ? 1 : 0; i < n; i++) {
+      var prev = i > 0 ? seq[i - 1] : null, next = seq[i];
+      var c = prev ? Core.haversine(prev, p) + Core.haversine(p, next) - Core.haversine(prev, next) : Core.haversine(p, next);
+      if (c < bestCost) { bestCost = c; best = i; }
+    }
+    return best;
+  };
+
   /* pts: [{lat,lon,...}], opts: {mode, roundtrip, startFixed(bool; точка 0 — старт), onStatus} */
   Core.buildRoute = async function (pts, opts) {
     var mode = opts.mode === 'car' ? 'car' : 'walk';
@@ -670,33 +715,13 @@
     }
     if (!tripUsed && matrixSource === 'osrm') notes.push('Сервис OSRM trip недоступен — порядок найден локальным алгоритмом.');
 
-    // 3. геометрия и реальные плечи
-    var seq = order.map(function (i) { return pts[i]; });
-    if (round && n > 1) seq = seq.concat([pts[order[0]]]);
-    var coords = [], legs = [], geoOk = true;
+    // 3. геометрия и реальные плечи (по улицам)
     say('Прокладываю линию маршрута…');
-    var CH = 90;
-    for (var s = 0; s < seq.length - 1; s += CH - 1) {
-      var chunk = seq.slice(s, s + CH);
-      if (chunk.length < 2) break;
-      try {
-        var r = await Core.osrmRoute(chunk, mode);
-        coords = coords.concat(r.coords); legs = legs.concat(r.legs);
-      } catch (e) {
-        geoOk = false;
-        for (var k = 0; k < chunk.length - 1; k++) {
-          var dd = Core.haversine(chunk[k], chunk[k + 1]) * 1.3;
-          legs.push({ dist: dd, dur: dd / SPEED[mode] });
-          coords.push([chunk[k].lat, chunk[k].lon]);
-        }
-        coords.push([chunk[chunk.length - 1].lat, chunk[chunk.length - 1].lon]);
-      }
-    }
-    if (!geoOk) { approx = true; notes.push('Линия по дорогам не построилась — показаны прямые, расстояния и время приблизительные.'); }
+    var g = await Core.routeGeometry(order.map(function (i) { return pts[i]; }), mode, round);
+    if (g.straight) { approx = true; notes.push('Линия по дорогам не построилась — показаны прямые, расстояния и время приблизительные.'); }
     if (matrixSource !== 'osrm') approx = true;
-    var total = legs.reduce(function (a, l) { return a + l.dist; }, 0);
-    var totalDur = legs.reduce(function (a, l) { return a + l.dur; }, 0);
-    return { order: order, legs: legs, coords: coords, total: total, totalDur: totalDur, approx: approx, notes: notes, tripUsed: tripUsed, roundtrip: round };
+    var coords = g.coords, legs = g.legs, total = g.total, totalDur = g.totalDur;
+    return { order: order, legs: legs, coords: coords, total: total, totalDur: totalDur, approx: approx, straight: g.straight, notes: notes, tripUsed: tripUsed, roundtrip: round };
   };
 
   /* ---------- ссылки на карты ---------- */

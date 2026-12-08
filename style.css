@@ -74,3 +74,24 @@ footer{max-width:760px;margin:0 auto;padding:6px 14px 24px;font-size:12px;color:
 footer a{color:var(--g)}
 .leaflet-container{font:inherit}
 @media(min-width:700px){.btns .btn{flex:0 1 auto}}
+
+.nav2{display:flex;gap:8px;margin-bottom:12px}
+.nav2 .btn{flex:1}
+.ind{font-size:13px;color:var(--mut);white-space:nowrap}
+.ind.ok{color:#15803d}.ind.saving{color:var(--warn)}.ind.err{color:var(--err);font-weight:600}
+.ctl{flex:none;display:flex;flex-direction:column;align-items:flex-end;gap:6px}
+.mv{display:flex;gap:4px}
+.ib{width:36px;height:36px;border:0;border-radius:9px;background:#e6f1ef;color:var(--g2);font-size:15px;font-weight:700;cursor:pointer;padding:0}
+.ib:disabled{opacity:.3}
+.ib.rm{background:#fee2e2;color:var(--err)}
+.pbtn{margin-top:6px;border:0;border-radius:8px;background:#fee2e2;color:var(--err);font:inherit;font-size:14px;font-weight:600;padding:8px 10px;cursor:pointer}
+.lib-item{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:10px}
+.lib-item.cur{border-color:var(--g);background:#f0faf8}
+.lib-item .btns{margin-top:8px}
+.lib-item .btns .btn{min-width:0;flex:1 1 auto}
+.tag{font-size:11px;background:var(--g);color:#fff;border-radius:6px;padding:1px 6px;vertical-align:middle}
+.tag.gray{background:#94a3b8}
+.btn.danger2{background:#fee2e2;color:var(--err)}
+#btnAddMap.on{background:var(--g);color:#fff}
+.nf .btn.drop{flex:none}
+li.empty{border-top:0}
